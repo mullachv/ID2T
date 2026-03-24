@@ -6,11 +6,38 @@ import os
 import random as rnd
 import lea
 import xdg.BaseDirectory as BaseDir
-import scapy.layers.inet as inet
 import scipy.stats as stats
 import pytz as pytz
 
-CACHE_DIR = os.path.join(BaseDir.xdg_cache_home, 'id2t')
+# Default cache location; may be overridden below for restricted environments.
+CACHE_DIR = os.path.join(BaseDir.xdg_cache_home, "id2t")
+
+# Ensure cache dir is writable. Some sandboxed/restricted environments can provide
+# an xdg cache path that we can't create or write to (causing test failures).
+try:
+    os.makedirs(CACHE_DIR, exist_ok=True)
+except OSError:
+    _repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    CACHE_DIR = os.path.join(_repo_root, ".cache", "id2t")
+    os.makedirs(CACHE_DIR, exist_ok=True)
+
+# scapy is only used here for `inet.RandShort()`; in restricted environments scapy's
+# route discovery can crash at import-time. Provide a safe fallback so unit tests
+# can run without needing network interface access.
+try:
+    import scapy.layers.inet as inet
+
+    def _rand_short() -> int:
+        # scapy's RandShort is a generator object; convert to int.
+        return int(inet.RandShort())
+
+except Exception:
+
+    def _rand_short() -> int:
+        # Valid port range is 1..65535.
+        return rnd.randint(1, 65535)
+
+
 CODE_DIR = os.path.dirname(os.path.abspath(__file__)) + "/../"
 ROOT_DIR = CODE_DIR + "../"
 RESOURCE_DIR = ROOT_DIR + "resources/"
@@ -19,21 +46,88 @@ OUT_DIR = None
 BOTNET_PCAP = RESOURCE_DIR + "2017-11-23_win16_cut_bot_udp.pcap"
 
 # List of common operation systems
-platforms = {"win7", "win10", "winxp", "win8.1", "macos", "linux", "win8", "winvista", "winnt", "win2000"}
+platforms = {
+    "win7",
+    "win10",
+    "winxp",
+    "win8.1",
+    "macos",
+    "linux",
+    "win8",
+    "winvista",
+    "winnt",
+    "win2000",
+}
 # Distribution of common operation systems
-platform_probability = {"win7": 48.43, "win10": 27.99, "winxp": 6.07, "win8.1": 6.07, "macos": 5.94, "linux": 3.38,
-                        "win8": 1.35, "winvista": 0.46, "winnt": 0.31}
+platform_probability = {
+    "win7": 48.43,
+    "win10": 27.99,
+    "winxp": 6.07,
+    "win8.1": 6.07,
+    "macos": 5.94,
+    "linux": 3.38,
+    "win8": 1.35,
+    "winvista": 0.46,
+    "winnt": 0.31,
+}
 
 # List of no-ops
-x86_nops = {b'\x90', b'\xfc', b'\xfd', b'\xf8', b'\xf9', b'\xf5', b'\x9b'}
+x86_nops = {b"\x90", b"\xfc", b"\xfd", b"\xf8", b"\xf9", b"\xf5", b"\x9b"}
 # List of pseudo no-ops (includes ops which won't change the state e.g. read access)
-x86_pseudo_nops = {b'\x97', b'\x96', b'\x95', b'\x93', b'\x92', b'\x91', b'\x99', b'\x4d', b'\x48', b'\x47', b'\x4f',
-                   b'\x40', b'\x41', b'\x37', b'\x3f', b'\x27', b'\x2f', b'\x46', b'\x4e', b'\x98', b'\x9f', b'\x4a',
-                   b'\x44', b'\x42', b'\x43', b'\x49', b'\x4b', b'\x45', b'\x4c', b'\x60', b'\x0e', b'\x1e', b'\x50',
-                   b'\x55', b'\x53', b'\x51', b'\x57', b'\x52', b'\x06', b'\x56', b'\x54', b'\x16', b'\x58', b'\x5d',
-                   b'\x5b', b'\x59', b'\x5f', b'\x5a', b'\x5e', b'\xd6'}
+x86_pseudo_nops = {
+    b"\x97",
+    b"\x96",
+    b"\x95",
+    b"\x93",
+    b"\x92",
+    b"\x91",
+    b"\x99",
+    b"\x4d",
+    b"\x48",
+    b"\x47",
+    b"\x4f",
+    b"\x40",
+    b"\x41",
+    b"\x37",
+    b"\x3f",
+    b"\x27",
+    b"\x2f",
+    b"\x46",
+    b"\x4e",
+    b"\x98",
+    b"\x9f",
+    b"\x4a",
+    b"\x44",
+    b"\x42",
+    b"\x43",
+    b"\x49",
+    b"\x4b",
+    b"\x45",
+    b"\x4c",
+    b"\x60",
+    b"\x0e",
+    b"\x1e",
+    b"\x50",
+    b"\x55",
+    b"\x53",
+    b"\x51",
+    b"\x57",
+    b"\x52",
+    b"\x06",
+    b"\x56",
+    b"\x54",
+    b"\x16",
+    b"\x58",
+    b"\x5d",
+    b"\x5b",
+    b"\x59",
+    b"\x5f",
+    b"\x5a",
+    b"\x5e",
+    b"\xd6",
+}
 # Characters which result in operational behaviour (e.g. FTPWinaXeExploit.py)
-forbidden_chars = [b'\x00', b'\x0a', b'\x0d']
+forbidden_chars = [b"\x00", b"\x0a", b"\x0d"]
 
 # Used in get_attacker_config
 attacker_port_mapping = {}
@@ -50,11 +144,9 @@ def get_network_mode(ip_src: str, ip_dst: str):
     ip_class_src = cpputils.getIPv4Class(ip_src)
     ip_class_dst = cpputils.getIPv4Class(ip_dst)
 
-    if ip_class_src in local_classes and \
-       ip_class_dst in local_classes:
+    if ip_class_src in local_classes and ip_class_dst in local_classes:
         mode = "local"
-    elif ip_class_src in public_classes or \
-         ip_class_dst in public_classes:
+    elif ip_class_src in public_classes or ip_class_dst in public_classes:
         mode = "public"
     else:
         mode = "unknown"
@@ -63,7 +155,11 @@ def get_network_mode(ip_src: str, ip_dst: str):
 
 
 def get_timestamp_from_datetime_str(time: str):
-    return pytz.timezone('UTC').localize(dt.datetime.strptime(time, "%Y-%m-%d %H:%M:%S.%f")).timestamp()
+    return (
+        pytz.timezone("UTC")
+        .localize(dt.datetime.strptime(time, "%Y-%m-%d %H:%M:%S.%f"))
+        .timestamp()
+    )
 
 
 def get_interval_pps(complement_interval_pps, timestamp):
@@ -78,7 +174,9 @@ def get_interval_pps(complement_interval_pps, timestamp):
     for row in complement_interval_pps:
         if timestamp <= row[0]:
             return row[1]
-    return complement_interval_pps[-1][1]  # in case the timestamp > capture max timestamp
+    return complement_interval_pps[-1][
+        1
+    ]  # in case the timestamp > capture max timestamp
 
 
 def get_nth_random_element(*element_list):
@@ -122,8 +220,13 @@ def check_platform(platform: str) -> None:
     :param platform: the platform, which should be validated
     """
     if platform not in platforms:
-        raise ValueError("ERROR: Invalid platform: " + platform + "." +
-                         "\n Please select one of the following platforms: " + ",".join(platforms))
+        raise ValueError(
+            "ERROR: Invalid platform: "
+            + platform
+            + "."
+            + "\n Please select one of the following platforms: "
+            + ",".join(platforms)
+        )
 
 
 def get_ip_range(start_ip: str, end_ip: str):
@@ -184,7 +287,9 @@ def get_filetime_format(timestamp):
     :return: MS FILETIME timestamp
     """
     boot_datetime = dt.datetime.utcfromtimestamp(timestamp)
-    boot_filetime = 116444736000000000 + (cal.timegm(boot_datetime.timetuple()) * 10000000)
+    boot_filetime = 116444736000000000 + (
+        cal.timegm(boot_datetime.timetuple()) * 10000000
+    )
     return boot_filetime + (boot_datetime.microsecond * 10)
 
 
@@ -198,14 +303,44 @@ def get_rnd_boot_time(timestamp, platform="winxp"):
     """
     check_platform(platform)
     if platform == "linux":
-        uptime_in_days = lea.Lea.fromValFreqsDict({3: 50, 7: 25, 14: 12.5, 31: 6.25, 92: 3.125, 183: 1.5625,
-                                                   365: 0.78125, 1461: 0.390625, 2922: 0.390625})
+        uptime_in_days = lea.Lea.fromValFreqsDict(
+            {
+                3: 50,
+                7: 25,
+                14: 12.5,
+                31: 6.25,
+                92: 3.125,
+                183: 1.5625,
+                365: 0.78125,
+                1461: 0.390625,
+                2922: 0.390625,
+            }
+        )
     elif platform == "macos":
-        uptime_in_days = lea.Lea.fromValFreqsDict({7: 50, 14: 25, 31: 12.5, 92: 6.25, 183: 3.125, 365: 3.076171875,
-                                                   1461: 0.048828125})
+        uptime_in_days = lea.Lea.fromValFreqsDict(
+            {
+                7: 50,
+                14: 25,
+                31: 12.5,
+                92: 6.25,
+                183: 3.125,
+                365: 3.076171875,
+                1461: 0.048828125,
+            }
+        )
     else:
-        uptime_in_days = lea.Lea.fromValFreqsDict({3: 50, 7: 25, 14: 12.5, 31: 6.25, 92: 3.125, 183: 1.5625,
-                                                   365: 0.78125, 1461: 0.78125})
+        uptime_in_days = lea.Lea.fromValFreqsDict(
+            {
+                3: 50,
+                7: 25,
+                14: 12.5,
+                31: 6.25,
+                92: 3.125,
+                183: 1.5625,
+                365: 0.78125,
+                1461: 0.78125,
+            }
+        )
     timestamp -= rnd.randint(0, uptime_in_days.random() * 86400)
     return timestamp
 
@@ -219,7 +354,7 @@ def get_rnd_x86_nop(count=1, side_effect_free=False, char_filter=set()):
     :param char_filter: A set of bytes which are forbidden to generate
     :return: Random x86 NOP bytestring
     """
-    result = b''
+    result = b""
     nops = x86_nops.copy()
     if not side_effect_free:
         nops |= x86_pseudo_nops.copy()
@@ -243,7 +378,7 @@ def get_rnd_bytes(count=1, ignore=None):
     """
     if ignore is None:
         ignore = []
-    result = b''
+    result = b""
     for i in range(0, count):
         char = os.urandom(1)
         while char in ignore:
@@ -261,8 +396,13 @@ def check_payload_len(payload_len: int, limit: int) -> None:
     """
 
     if payload_len > limit:
-        raise ValueError("Custom payload too long: " + str(payload_len) +
-                         " bytes. Should be a maximum of " + str(limit) + " bytes.")
+        raise ValueError(
+            "Custom payload too long: "
+            + str(payload_len)
+            + " bytes. Should be a maximum of "
+            + str(limit)
+            + " bytes."
+        )
 
 
 def get_bytes_from_file(filepath):
@@ -283,13 +423,21 @@ def get_bytes_from_file(filepath):
     """
     try:
         file = open(filepath)
-        result_bytes = b''
+        result_bytes = b""
         header = file.readline().strip()
         content = file.read()
 
         if header == "hex":
-            content = content.replace(" ", "").replace("\n", "").replace("\\", "").replace("x", "").replace("\"", "") \
-                .replace("'", "").replace("+", "").replace("\r", "")
+            content = (
+                content.replace(" ", "")
+                .replace("\n", "")
+                .replace("\\", "")
+                .replace("x", "")
+                .replace('"', "")
+                .replace("'", "")
+                .replace("+", "")
+                .replace("\r", "")
+            )
             try:
                 result_bytes = bytes.fromhex(content)
             except ValueError:
@@ -299,7 +447,11 @@ def get_bytes_from_file(filepath):
         elif header == "str":
             result_bytes = content.strip().encode()
         else:
-            print("\nERROR: Invalid header found: " + header + ". Try 'hex' or 'str' followed by endline instead.")
+            print(
+                "\nERROR: Invalid header found: "
+                + header
+                + ". Try 'hex' or 'str' followed by endline instead."
+            )
             file.close()
             exit(1)
 
@@ -349,10 +501,10 @@ def get_attacker_config(ip_source_list, ip_address: str):
     port = attacker_port_mapping.get(ip_address)
     if port is not None:  # use next port
         next_port = attacker_port_mapping.get(ip_address) + 1
-        if next_port > (2 ** 16 - 1):
+        if next_port > (2**16 - 1):
             next_port = 1
     else:  # generate starting port
-        next_port = inet.RandShort()
+        next_port = _rand_short()
     attacker_port_mapping[ip_address] = next_port
     # Determine TTL value
     ttl = attacker_ttl_mapping.get(ip_address)
@@ -372,7 +524,7 @@ def get_attacker_config(ip_source_list, ip_address: str):
 
 
 def remove_generic_ending(string):
-    """"
+    """ "
     Returns the input string with it's ending cut off, in case it was a generic one
 
     :param string: Input string
@@ -380,7 +532,7 @@ def remove_generic_ending(string):
     """
     for end in generic_attack_names:
         if string.endswith(end):
-            return string[:-len(end)]
+            return string[: -len(end)]
     return string
 
 

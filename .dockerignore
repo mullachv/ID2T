@@ -1,0 +1,23 @@
+# Build artifacts and local environments
+.venv/
+code_boost/src/build/
+__pycache__/
+*.pyc
+htmlcov/
+.cache/
+
+# Large / generated local data (not needed in image)
+*.pcap
+# Unit tests need this fixture (--entrypoint .../run_tests).
+!resources/test/reference_1998.pcap
+captures/
+zeek-output/
+docs/
+dbs/
+logs_json/
+
+# Git metadata (submodule *contents* are still copied as normal dirs)
+.git/
+
+# IDE
+.idea/

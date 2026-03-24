@@ -27,7 +27,8 @@ class SMB2_Negotiate_Protocol_Response(packet.Packet):
     fields_desc = [field.LEShortField("StructureSize", 65),
                    field.LEShortField("SecurityMode", 0),
                    field.LEShortField("DialectRevision", 0x0),
-                   field.LEShortField("NegotiateContentCount/Reserved", 0),
+                   # Name must be a valid Python identifier (Scapy 2.5+ inspects fields as parameters).
+                   field.LEShortField("NegotiateContentCount_Reserved", 0),
                    field.StrFixedLenField("ServerGuid", "", 16),
                    field.LEIntField("Capabilities", 0),
                    field.LEIntField("MaxTransactSize", 0),
@@ -38,7 +39,7 @@ class SMB2_Negotiate_Protocol_Response(packet.Packet):
                    field.LEShortField("SecurityBufferOffset", 0),
                    field.LEShortField("SecurityBufferLength", 0),
                    field.StrLenField("SecurityBlob", "", length_from=lambda x: x.ByteCount + 16),
-                   field.LEIntField("NegotiateContextOffset/Reserved2", 0)]
+                   field.LEIntField("NegotiateContextOffset_Reserved2", 0)]
 
 
 packet.bind_layers(netbios.NBTSession, SMB2_SYNC_Header, )

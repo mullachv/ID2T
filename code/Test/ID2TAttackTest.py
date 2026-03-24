@@ -7,6 +7,14 @@ import Core.Controller as Ctrl
 import Lib.TestLibrary as Lib
 
 
+def _raw_pcap_next(reader):
+    """Next (data, metadata) from Scapy RawPcapReader, or None at EOF (Scapy 2.5+ API)."""
+    try:
+        return reader._read_packet()
+    except EOFError:
+        return None
+
+
 class ID2TAttackTest(unittest.TestCase):
     """
     Generic Test Class for Core attacks based on unittest.TestCase.
@@ -121,8 +129,8 @@ class ID2TAttackTest(unittest.TestCase):
         try:
             path = controller.pcap_dest_path
             file = pcr.RawPcapReader(path)
-            packet_a = file.read_packet()
-            packet_b = file.read_packet()
+            packet_a = _raw_pcap_next(file)
+            packet_b = _raw_pcap_next(file)
             i = 0
 
             while packet_b is not None:
@@ -141,7 +149,7 @@ class ID2TAttackTest(unittest.TestCase):
                                   ". Current time: " + str(time_a) + " Next time: " + str(time_b))
 
                 packet_a = packet_b
-                packet_b = file.read_packet()
+                packet_b = _raw_pcap_next(file)
                 i += 1
 
             file.close()

@@ -21,6 +21,8 @@ do
     shift
 done
 
+REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
+
 # Install required packages
 if [ ! ${NONINTERACTIVE} = true ]; then
     ./resources/install_dependencies.sh
@@ -28,15 +30,34 @@ fi
 
 LIBTINS_VERSION=$(./resources/libtins_version.sh)
 
+# Prefer Python versions known to work with the bundled pybind11
+PYTHON_BIN=''
+for ver in 3.11 3.12 3.13; do
+    if command -v "python${ver}" &>/dev/null; then
+        PYTHON_BIN="python${ver}"
+        break
+    fi
+done
+if [ -z "${PYTHON_BIN}" ]; then
+    PYTHON_BIN='python3'
+fi
+
+# CMake FindPython3 is flaky with venvs / some distros; pass explicit interpreter + headers + libpython.
+PYTHON_FOR_CMAKE="$(command -v "${PYTHON_BIN}")"
+PY_INCLUDE="$("${PYTHON_BIN}" -c 'import sysconfig; print(sysconfig.get_path("include"))')"
+PY_LIBRARY="$("${PYTHON_BIN}" -c 'import sysconfig, os; d=sysconfig.get_config_var("LIBDIR"); v=sysconfig.get_config_var("LDVERSION"); print(os.path.join(d, f"libpython{v}.so"))')"
+
 # Fullbuild or nonexistent venv
 if [ ${FULLBUILD} = true -o ! -d .venv ]; then
     rm -Rf .venv
-    python3 -m venv .venv
+    "${PYTHON_BIN}" -m venv .venv
     if [ $? != 0 ]; then
         echo "Error: Could not create the venv. Please make sure the 'venv' Python-module is installed."
-        exit
+        exit 1
     fi
 fi
+
+VENV_PYTHON="${REPO_ROOT}/.venv/bin/python"
 
 # Activate the venv
 source .venv/bin/activate
@@ -51,7 +72,8 @@ pip3 install --no-cache-dir -r resources/requirements.txt
 deactivate
 
 # Create the Makefile using cmake, from a clean build directory
-cd code_boost/src/build/
+mkdir -p code_boost/src/build/
+cd code_boost/src/build/ || { echo "Error: Could not enter code_boost/src/build."; exit 1; }
 if [ ${PWD##*/} = 'build' ]; then
     if [ ${FULLBUILD} = true ]; then
         # Only delete everything if we are in a folder called 'build'.
@@ -59,10 +81,11 @@ if [ ${PWD##*/} = 'build' ]; then
     fi
 else
     echo "Error: The 'build' directory was not found."
-    exit
+    exit 1
 fi
 
-CMAKE_ARGS="-D CMAKE_BUILD_TYPE="${BUILD_TYPE}" -D LIBTINS_VERSION="${LIBTINS_VERSION}
+CMAKE_ARGS="-DCMAKE_BUILD_TYPE=${BUILD_TYPE} -DLIBTINS_VERSION=${LIBTINS_VERSION} -DPython3_EXECUTABLE=${PYTHON_FOR_CMAKE} -DPython3_INCLUDE_DIR=${PY_INCLUDE} -DPython3_LIBRARY=${PY_LIBRARY}"
+
 
 which ninja &>/dev/null
 if [ $? != 0 ]; then
@@ -79,7 +102,7 @@ if [ $? != 0 ]; then
         make -j${NUMCORES}
     else
         echo "Error: 'cmake' did not finish successfully."
-        exit
+        exit 1
     fi
 else
     cmake ${CMAKE_ARGS} .. -G Ninja
@@ -88,7 +111,7 @@ else
         ninja
     else
         echo "Error: 'cmake' did not finish successfully."
-        exit
+        exit 1
     fi
 fi
 
@@ -98,38 +121,38 @@ if [ $? -eq 0 ]; then
     cp libbotnetcomm.so ../../../code/Lib/Botnet
 else
     echo "Error: 'make' did not finish successfully."
-    exit
+    exit 1
 fi
 
 cd ../../../
 
-# Create the ID2T script
-cat >./id2t  <<EOF
+# Create the ID2T script (uname/path resolution at runtime — not embedded from host OS)
+cat >./id2t  <<'EOF'
 #!/bin/bash
 # Find the executable
-if [ $(uname) = 'Darwin' ]; then
-    ID2T_DIR=\$(greadlink -f \$0)
+if [ "$(uname)" = 'Darwin' ]; then
+    ID2T_DIR=$(greadlink -f "$0")
 else
-    ID2T_DIR=\$(readlink -f \$0)
+    ID2T_DIR=$(readlink -f "$0")
 fi
-SCRIPT_PATH=\${ID2T_DIR%/*}
+SCRIPT_PATH=${ID2T_DIR%/*}
 # Execute ID2T
-source "\$SCRIPT_PATH"/.venv/bin/activate
-exec "\$SCRIPT_PATH"/code/CLI.py "\$@"
+source "$SCRIPT_PATH"/.venv/bin/activate
+exec "$SCRIPT_PATH"/code/CLI.py "$@"
 deactivate
 EOF
 
 # Create the test script
-cat >./run_tests  <<EOF
+cat >./run_tests  <<'EOF'
 #!/bin/bash
 # Find the executable
-if [ $(uname) = 'Darwin' ]; then
-    ID2T_DIR=\$(greadlink -f \$0)
+if [ "$(uname)" = 'Darwin' ]; then
+    ID2T_DIR=$(greadlink -f "$0")
 else
-    ID2T_DIR=\$(readlink -f \$0)
+    ID2T_DIR=$(readlink -f "$0")
 fi
-SCRIPT_PATH=\${ID2T_DIR%/*}
-cd \$SCRIPT_PATH
+SCRIPT_PATH=${ID2T_DIR%/*}
+cd $SCRIPT_PATH
 source .venv/bin/activate
 # Regenerate the statistics DB
 ./id2t -i resources/test/reference_1998.pcap -rd >/dev/null
@@ -138,12 +161,12 @@ cd code
 set -e
 PRINT_COV=true
 testpath="discover -s Test/"
-if [ -e "Test/test_\$1.py" ]; then
-    testpath="Test/test_\$1.py"
+if [ -e "Test/test_$1.py" ]; then
+    testpath="Test/test_$1.py"
     PRINT_COV=false
 fi
-PYTHONWARNINGS="ignore" python3 -m coverage run --source=. -m unittest \$testpath >/dev/null
-if \$PRINT_COV ; then
+PYTHONWARNINGS="ignore" python3 -m coverage run --source=. -m unittest $testpath >/dev/null
+if $PRINT_COV ; then
     python3 -m coverage html
     python3 -m coverage report -m
 fi
@@ -151,27 +174,27 @@ deactivate
 EOF
 
 # Create the test script
-cat >./test_efficiency  <<EOF
+cat >./test_efficiency  <<'EOF'
 #!/bin/bash
 # Find the executable
-if [ $(uname) = 'Darwin' ]; then
-    ID2T_DIR=\$(greadlink -f \$0)
+if [ "$(uname)" = 'Darwin' ]; then
+    ID2T_DIR=$(greadlink -f "$0")
 else
-    ID2T_DIR=\$(readlink -f \$0)
+    ID2T_DIR=$(readlink -f "$0")
 fi
-SCRIPT_PATH=\${ID2T_DIR%/*}
-TEST_DIR=\${SCRIPT_PATH}/resources/test/
-TEST_PCAP=\${TEST_DIR}reference_1998.pcap
-PLOT_DIR=\${TEST_DIR}/plot/
-cd \${SCRIPT_PATH}/code
+SCRIPT_PATH=${ID2T_DIR%/*}
+TEST_DIR=${SCRIPT_PATH}/resources/test/
+TEST_PCAP=${TEST_DIR}reference_1998.pcap
+PLOT_DIR=${TEST_DIR}/plot/
+cd ${SCRIPT_PATH}/code
 error=0
 # Execute tests
 set +e
 python3 -m unittest Test/efficiency_testing.py
-error=\$?
-cd \$SCRIPT_PATH
+error=$?
+cd $SCRIPT_PATH
 source .venv/bin/activate
-mkdir \$PLOT_DIR
+mkdir $PLOT_DIR
 smbloris="SMBLorisAttack attackers.count=4 packets.per-second=8.0"
 smbscan1="SMBScanAttack ip.src=192.168.178.1 ip.dst=192.168.178.10-192.168.179.253"
 smbscan2="SMBScanAttack ip.src=192.168.178.1 ip.dst=192.168.178.10-192.168.178.109 hosting.ip=192.168.178.10-192.168.178.109"
@@ -185,15 +208,15 @@ ddos="DDoSAttack attackers.count=10 packets.per-second=95 attack.duration=10"
 ms17="MS17Scan ip.src=192.168.178.1"
 memcrashed="MemcrashedSpooferAttack"
 eb="EternalBlue"
-for i in "\$smbloris" "\$smbscan1" "\$smbscan2" "\$ftp" "\$porto" "\$portc" "\$sqli" "\$joomla" "\$sality" "\$ddos" "\$ms17" "\$memcrashed" "\$eb"; do
-    mprof run ./id2t -i \${TEST_PCAP} -a \${i}
-    mprof plot -t "\${i}" -o "\${PLOT_DIR}\${i}.png"
-    mv mprofile_* "\${PLOT_DIR}\${i}.dat"
+for i in "$smbloris" "$smbscan1" "$smbscan2" "$ftp" "$porto" "$portc" "$sqli" "$joomla" "$sality" "$ddos" "$ms17" "$memcrashed" "$eb"; do
+    mprof run ./id2t -i ${TEST_PCAP} -a ${i}
+    mprof plot -t "${i}" -o "${PLOT_DIR}${i}.png"
+    mv mprofile_* "${PLOT_DIR}${i}.dat"
 done
-echo "\nPlotted images can be found in \"\${TEST_DIR}\"."
+echo "\nPlotted images can be found in \"${TEST_DIR}\"."
 echo "By executing \"mprof plot <file>.dat\" you can get a more detailed look."
 deactivate
-exit \$error
+exit $error
 EOF
 
 chmod +x ./code/CLI.py

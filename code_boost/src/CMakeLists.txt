@@ -4,7 +4,7 @@
 project(cpp-pcapreader)
 
 # Define CMake settings
-cmake_minimum_required(VERSION 3.2)
+cmake_minimum_required(VERSION 3.5)
 
 if(NOT CMAKE_BUILD_TYPE)
    set(CMAKE_BUILD_TYPE "Release")
@@ -72,14 +72,11 @@ else()
     endif()
 endif()
 
-find_package(PythonLibs 3.0 REQUIRED)
-if(PYTHONLIBS_FOUND)
-  include_directories("${PYTHON_INCLUDE_DIRS}")
-  message(STATUS "Python includes found in: " ${PYTHON_INCLUDE_DIRS} )
-  message(STATUS "Python libs found in: " ${PYTHON_LIBRARIES} )
-else()
-  message(FATAL_ERROR "Unable to find Python libraries.")
-endif()
+find_package(Python3 COMPONENTS Development REQUIRED)
+message(STATUS "Python includes found in: " ${Python3_INCLUDE_DIRS})
+message(STATUS "Python libs found in: " ${Python3_LIBRARIES})
+include_directories(${Python3_INCLUDE_DIRS})
+set(PYTHON_LIBRARIES ${Python3_LIBRARIES})
 
 set_target_properties(sqlite3 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

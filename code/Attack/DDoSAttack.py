@@ -7,7 +7,14 @@ import scapy.layers.inet as inet
 import Attack.BaseAttack as BaseAttack
 import Lib.Utility as Util
 
-from Attack.Parameter import Parameter, Float, IntegerPositive, IPAddress, MACAddress, Port
+from Attack.Parameter import (
+    Parameter,
+    Float,
+    IntegerPositive,
+    IPAddress,
+    MACAddress,
+    Port,
+)
 
 logging.getLogger("scapy.runtime").setLevel(logging.ERROR)
 
@@ -15,38 +22,41 @@ logging.getLogger("scapy.runtime").setLevel(logging.ERROR)
 
 
 class DDoSAttack(BaseAttack.BaseAttack):
-    PORT_SOURCE = 'port.src'
-    PORT_DESTINATION = 'port.dst'
-    NUMBER_ATTACKERS = 'attackers.count'
-    ATTACK_DURATION = 'attack.duration'
-    VICTIM_BUFFER = 'victim.buffer'
-    LATENCY_MAX = 'latency.max'
+    PORT_SOURCE = "port.src"
+    PORT_DESTINATION = "port.dst"
+    NUMBER_ATTACKERS = "attackers.count"
+    ATTACK_DURATION = "attack.duration"
+    VICTIM_BUFFER = "victim.buffer"
+    LATENCY_MAX = "latency.max"
 
     def __init__(self):
         """
         Creates a new instance of the DDoS attack.
         """
         # Initialize attack
-        super(DDoSAttack, self).__init__("DDoS Attack", "Injects a DDoS attack'",
-                                         "Resource Exhaustion")
+        super(DDoSAttack, self).__init__(
+            "DDoS Attack", "Injects a DDoS attack'", "Resource Exhaustion"
+        )
 
         self.total_pkt_num = 0
         self.default_port = 0
 
         # Define allowed parameters and their type
-        self.update_params([
-            Parameter(self.IP_SOURCE, IPAddress()),
-            Parameter(self.MAC_SOURCE, MACAddress()),
-            Parameter(self.PORT_SOURCE, Port()),
-            Parameter(self.IP_DESTINATION, IPAddress()),
-            Parameter(self.MAC_DESTINATION, MACAddress()),
-            Parameter(self.PORT_DESTINATION, Port()),
-            Parameter(self.PACKETS_PER_SECOND, Float()),
-            Parameter(self.NUMBER_ATTACKERS, IntegerPositive()),
-            Parameter(self.ATTACK_DURATION, IntegerPositive()),
-            Parameter(self.VICTIM_BUFFER, IntegerPositive()),
-            Parameter(self.LATENCY_MAX, Float())
-        ])
+        self.update_params(
+            [
+                Parameter(self.IP_SOURCE, IPAddress()),
+                Parameter(self.MAC_SOURCE, MACAddress()),
+                Parameter(self.PORT_SOURCE, Port()),
+                Parameter(self.IP_DESTINATION, IPAddress()),
+                Parameter(self.MAC_DESTINATION, MACAddress()),
+                Parameter(self.PORT_DESTINATION, Port()),
+                Parameter(self.PACKETS_PER_SECOND, Float()),
+                Parameter(self.NUMBER_ATTACKERS, IntegerPositive()),
+                Parameter(self.ATTACK_DURATION, IntegerPositive()),
+                Parameter(self.VICTIM_BUFFER, IntegerPositive()),
+                Parameter(self.LATENCY_MAX, Float()),
+            ]
+        )
 
     def init_param(self, param: str) -> bool:
         """
@@ -67,7 +77,9 @@ class DDoSAttack(BaseAttack.BaseAttack):
             if not num_attackers:
                 return False
             # The most used IP class in background traffic
-            most_used_ip_class = Util.handle_most_used_outputs(self.statistics.get_most_used_ip_class())
+            most_used_ip_class = Util.handle_most_used_outputs(
+                self.statistics.get_most_used_ip_class()
+            )
             value = self.generate_random_ipv4_address(most_used_ip_class, num_attackers)
         elif param == self.MAC_SOURCE:
             num_attackers = self.get_param_value(self.NUMBER_ATTACKERS)
@@ -123,16 +135,24 @@ class DDoSAttack(BaseAttack.BaseAttack):
             num_rnd_macs = num_attackers - len(mac_source_list)
             if num_rnd_ips:
                 # The most used IP class in background traffic
-                most_used_ip_class = Util.handle_most_used_outputs(self.statistics.get_most_used_ip_class())
+                most_used_ip_class = Util.handle_most_used_outputs(
+                    self.statistics.get_most_used_ip_class()
+                )
                 # Create random attackers based on user input self.NUMBER_ATTACKERS
-                ip_source_list.extend(self.generate_random_ipv4_address(most_used_ip_class, num_rnd_ips))
+                ip_source_list.extend(
+                    self.generate_random_ipv4_address(most_used_ip_class, num_rnd_ips)
+                )
             if num_rnd_macs:
                 mac_source_list.extend(self.generate_random_mac_address(num_rnd_macs))
 
         # Generate MACs for each IP that has no corresponding MAC yet
         if (num_attackers == None) or (num_attackers == 0):
             if len(ip_source_list) > len(mac_source_list):
-                mac_source_list.extend(self.generate_random_mac_address(len(ip_source_list)-len(mac_source_list)))
+                mac_source_list.extend(
+                    self.generate_random_mac_address(
+                        len(ip_source_list) - len(mac_source_list)
+                    )
+                )
             num_attackers = min(len(ip_source_list), len(mac_source_list))
 
         # Initialize parameters
@@ -142,21 +162,72 @@ class DDoSAttack(BaseAttack.BaseAttack):
         mac_destination = self.get_param_value(self.MAC_DESTINATION)
         ip_destination = self.get_param_value(self.IP_DESTINATION)
 
+        # scapy will fail packet building if an invalid IPv4 string is used for src/dst
+        # (e.g., values that make it through from a stats DB). Make sure we only
+        # construct packets with valid dotted-quad IPv4 addresses.
+        def pick_random_valid_ip(exclude: set):
+            for _ in range(100):
+                cand = self.statistics.get_random_ip_address()
+                if (
+                    isinstance(cand, str)
+                    and BaseAttack.BaseAttack.is_valid_ip_address(cand)
+                    and cand not in exclude
+                ):
+                    return cand
+            # Last resort: generate a valid public IPv4 address ourselves.
+            # This should avoid inet_pton crashes even if the DB contains bad rows.
+            for _ in range(100):
+                cand = self.generate_random_ipv4_address("Unknown", 1)
+                if (
+                    isinstance(cand, str)
+                    and BaseAttack.BaseAttack.is_valid_ip_address(cand)
+                    and cand not in exclude
+                ):
+                    return cand
+            return ip_destination
+
+        if not (
+            isinstance(ip_destination, str)
+            and BaseAttack.BaseAttack.is_valid_ip_address(ip_destination)
+        ):
+            ip_destination = pick_random_valid_ip(set(ip_source_list))
+        else:
+            # Also ensure we don't include user-specified src as dst.
+            if ip_destination in set(ip_source_list):
+                ip_destination = pick_random_valid_ip(set(ip_source_list))
+
+        # Sanitize any generated attacker IPs (user-supplied ones are expected valid).
+        sanitized_sources = []
+        for ip_s in ip_source_list:
+            if isinstance(ip_s, str) and BaseAttack.BaseAttack.is_valid_ip_address(
+                ip_s
+            ):
+                sanitized_sources.append(ip_s)
+            else:
+                sanitized_sources.append(pick_random_valid_ip({ip_destination}))
+        ip_source_list = sanitized_sources
+
         most_used_ip_address = self.statistics.get_most_used_ip_address()
         pps = self.get_param_value(self.PACKETS_PER_SECOND)
         if pps == 0:
             result = self.statistics.process_db_query(
-                "SELECT MAX(maxPktRate) FROM ip_statistics WHERE ipAddress='" + ip_destination + "';")
+                "SELECT MAX(maxPktRate) FROM ip_statistics WHERE ipAddress='"
+                + ip_destination
+                + "';"
+            )
             if result is not None and result != 0:
                 pps = num_attackers * result
             else:
                 result = self.statistics.process_db_query(
-                    "SELECT MAX(maxPktRate) FROM ip_statistics WHERE ipAddress='" + most_used_ip_address + "';")
+                    "SELECT MAX(maxPktRate) FROM ip_statistics WHERE ipAddress='"
+                    + most_used_ip_address
+                    + "';"
+                )
                 pps = num_attackers * result
 
         # Calculate complement packet rates of the background traffic for each interval
         attacker_pps = pps / num_attackers
-        #complement_interval_attacker_pps = self.statistics.calculate_complement_packet_rates(attacker_pps)
+        # complement_interval_attacker_pps = self.statistics.calculate_complement_packet_rates(attacker_pps)
 
         # Check ip.src == ip.dst
         self.ip_src_dst_catch_equal(ip_source_list, ip_destination)
@@ -164,14 +235,18 @@ class DDoSAttack(BaseAttack.BaseAttack):
         port_destination = self.get_param_value(self.PORT_DESTINATION)
         if not port_destination:  # user did not define port_dest
             port_destination = self.statistics.process_db_query(
-                "SELECT portNumber FROM ip_ports WHERE portDirection='in' AND ipAddress='" + ip_destination +
-                "' AND portCount==(SELECT MAX(portCount) FROM ip_ports WHERE portDirection='in' AND ipAddress='" +
-                ip_destination + "');")
+                "SELECT portNumber FROM ip_ports WHERE portDirection='in' AND ipAddress='"
+                + ip_destination
+                + "' AND portCount==(SELECT MAX(portCount) FROM ip_ports WHERE portDirection='in' AND ipAddress='"
+                + ip_destination
+                + "');"
+            )
         if not port_destination:  # no port was retrieved
             port_destination = self.statistics.process_db_query(
                 "SELECT portNumber FROM (SELECT portNumber, SUM(portCount) as occ FROM ip_ports WHERE "
                 "portDirection='in' GROUP BY portNumber ORDER BY occ DESC) WHERE occ=(SELECT SUM(portCount) "
-                "FROM ip_ports WHERE portDirection='in' GROUP BY portNumber ORDER BY SUM(portCount) DESC LIMIT 1);")
+                "FROM ip_ports WHERE portDirection='in' GROUP BY portNumber ORDER BY SUM(portCount) DESC LIMIT 1);"
+            )
         if not port_destination:
             port_destination = max(1, int(inet.RandShort()))
 
@@ -227,7 +302,9 @@ class DDoSAttack(BaseAttack.BaseAttack):
             # set latency limit to either the minimal latency occurring in the pcap, the default or the user specified limit
             # get minimal and maximal latency found in the pcap
             if not latency_limit:
-                min_latency, max_latency = self.get_reply_latency(ip_source_list[attacker], ip_destination)
+                min_latency, max_latency = self.get_reply_latency(
+                    ip_source_list[attacker], ip_destination
+                )
                 latency_limit = min_latency
 
             # Initialize empty port "FIFO" for current attacker
@@ -235,15 +312,20 @@ class DDoSAttack(BaseAttack.BaseAttack):
             # Calculate timestamp of first SYN-packet of attacker
             timestamp_next_pkt = self.timestamp_controller.reset_timestamp()
             if attacker != 0:
-                timestamp_next_pkt = rnd.uniform(timestamp_next_pkt,
-                                                 self.timestamp_controller.next_timestamp(latency=latency_limit))
+                timestamp_next_pkt = rnd.uniform(
+                    timestamp_next_pkt,
+                    self.timestamp_controller.next_timestamp(latency=latency_limit),
+                )
             # calculate each attackers packet count without exceeding the total number of attackers
             attacker_pkts_num = 0
             if already_used_pkts < pkts_num:
                 random_offset = rnd.randint(0, int(pkts_num / num_attackers / 2))
-                if attacker == num_attackers-1:
+                if attacker == num_attackers - 1:
                     random_offset = 0
-                attacker_pkts_num = int((pkts_num - already_used_pkts) / (num_attackers - attacker)) + random_offset
+                attacker_pkts_num = (
+                    int((pkts_num - already_used_pkts) / (num_attackers - attacker))
+                    + random_offset
+                )
                 already_used_pkts += attacker_pkts_num
                 # each attacker gets a different pps according to his pkt count offset
                 ratio = float(attacker_pkts_num) / float(pkts_num)
@@ -253,18 +335,20 @@ class DDoSAttack(BaseAttack.BaseAttack):
             for pkt_num in range(attacker_pkts_num):
                 # Count attack packets that exceed the attack duration
                 if timestamp_next_pkt > attack_ends_time:
-                    diff = timestamp_next_pkt-attack_ends_time
+                    diff = timestamp_next_pkt - attack_ends_time
                     sum_diff += diff
                     self.exceeding_packets += 1
 
                 # Add timestamp of attacker SYN-packet. Attacker tuples do not need to specify destination
-                timestamps_tuples.append((timestamp_next_pkt, attacker+1))
+                timestamps_tuples.append((timestamp_next_pkt, attacker + 1))
 
                 # Calculate timestamp of victim ACK-packet
-                timestamp_reply = self.timestamp_controller.next_timestamp(latency=latency_limit)
+                timestamp_reply = self.timestamp_controller.next_timestamp(
+                    latency=latency_limit
+                )
 
                 # Add timestamp of victim ACK-packet(victim always has id=0)
-                timestamps_tuples.append((timestamp_reply, 0, attacker+1))
+                timestamps_tuples.append((timestamp_reply, 0, attacker + 1))
 
                 # Calculate timestamp for next attacker SYN-packet
                 self.timestamp_controller.set_timestamp(timestamp_next_pkt)
@@ -281,14 +365,16 @@ class DDoSAttack(BaseAttack.BaseAttack):
             # If current current triple is an attacker
             if timestamp[1] != 0:
 
-                attacker_id = timestamp[1]-1
+                attacker_id = timestamp[1] - 1
                 # Build request package
                 # Select one IP address and its corresponding MAC address
                 ip_source = ip_source_list[attacker_id]
                 mac_source = mac_source_list[attacker_id]
 
                 # Determine source port
-                (port_source, ttl_value) = Util.get_attacker_config(ip_source_list, ip_source)
+                (port_source, ttl_value) = Util.get_attacker_config(
+                    ip_source_list, ip_source
+                )
 
                 # If source ports were specified by the user, get random port from specified ports
                 if port_source_list[0] != self.default_port:
@@ -303,10 +389,15 @@ class DDoSAttack(BaseAttack.BaseAttack):
                 request_ip = inet.IP(src=ip_source, dst=ip_destination, ttl=ttl_value)
                 # Random win size for each packet
                 source_win_size = rnd.choice(source_win_sizes)
-                request_tcp = inet.TCP(sport=port_source, dport=port_destination, flags='S', ack=0,
-                                       window=source_win_size)
+                request_tcp = inet.TCP(
+                    sport=port_source,
+                    dport=port_destination,
+                    flags="S",
+                    ack=0,
+                    window=source_win_size,
+                )
 
-                request = (request_ether / request_ip / request_tcp)
+                request = request_ether / request_ip / request_tcp
                 request.time = timestamp[0]
 
                 pkt = request
@@ -314,15 +405,24 @@ class DDoSAttack(BaseAttack.BaseAttack):
             # If current triple is the victim
             elif replies_count <= victim_buffer:
                 # Build reply package
-                attacker_id = timestamp[2]-1
+                attacker_id = timestamp[2] - 1
                 ip_source = ip_source_list[attacker_id]
 
-                reply_ether = inet.Ether(src=mac_destination, dst=mac_source_list[attacker_id])
-                reply_ip = inet.IP(src=ip_destination, dst=ip_source, flags='DF')
+                reply_ether = inet.Ether(
+                    src=mac_destination, dst=mac_source_list[attacker_id]
+                )
+                reply_ip = inet.IP(src=ip_destination, dst=ip_source, flags="DF")
                 # Pop port from attacker's port "FIFO" into destination port
-                reply_tcp = inet.TCP(sport=port_destination, dport=previous_attacker_port[attacker_id].pop(), seq=0,
-                                     ack=1, flags='SA', window=destination_win_value, options=[('MSS', mss_dst)])
-                reply = (reply_ether / reply_ip / reply_tcp)
+                reply_tcp = inet.TCP(
+                    sport=port_destination,
+                    dport=previous_attacker_port[attacker_id].pop(),
+                    seq=0,
+                    ack=1,
+                    flags="SA",
+                    window=destination_win_value,
+                    options=[("MSS", mss_dst)],
+                )
+                reply = reply_ether / reply_ip / reply_tcp
 
                 reply.time = timestamp[0]
 
@@ -346,7 +446,9 @@ class DDoSAttack(BaseAttack.BaseAttack):
         """
         if len(self.packets) > 0:
             self.packets = sorted(self.packets, key=lambda pkt: pkt.time)
-            self.path_attack_pcap = self.write_attack_pcap(self.packets, True, self.path_attack_pcap)
+            self.path_attack_pcap = self.write_attack_pcap(
+                self.packets, True, self.path_attack_pcap
+            )
             self.last_packet = self.packets[-1]
 
         # Store timestamp of last packet
